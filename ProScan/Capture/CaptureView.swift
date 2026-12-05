@@ -1,0 +1,321 @@
+import RealityKit
+import SwiftUI
+
+/// Full-screen flow: capture → (optionally) build model → done.
+@MainActor
+struct CaptureFlowView: View {
+    @Environment(ScanStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let scan: Scan
+    var onFinished: (Scan) -> Void
+
+    @State private var model: CaptureModel?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let model {
+                switch model.phase {
+                case .capturing:
+                    CaptureView(model: model, onCancel: cancel)
+                case .captureComplete:
+                    CaptureCompleteView(
+                        shots: model.scan.imageURLs.count,
+                        buildNow: { model.phase = .reconstructing },
+                        later: { close(showing: true) }
+                    )
+                case .reconstructing:
+                    ReconstructionView(
+                        scan: model.scan,
+                        onDone: { close(showing: true) },
+                        onClose: { close(showing: true) }
+                    )
+                case .failed(let message):
+                    FailureView(message: message) { close(showing: !model.scan.imageURLs.isEmpty) }
+                }
+            }
+        }
+        .onAppear {
+            if model == nil {
+                let m = CaptureModel(scan: scan)
+                model = m
+                m.start()
+            }
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear {
+            model?.teardown()
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    private func cancel() {
+        model?.cancel()
+        store.delete(scan)
+        dismiss()
+    }
+
+    private func close(showing: Bool) {
+        store.reload()
+        dismiss()
+        if showing { onFinished(scan) }
+    }
+}
+
+// MARK: - Live capture screen
+
+@MainActor
+struct CaptureView: View {
+    @Bindable var model: CaptureModel
+    var onCancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            if let session = model.session {
+                Group {
+                    if model.passCompleted {
+                        ObjectCapturePointCloudView(session: session)
+                    } else {
+                        ObjectCaptureView(session: session)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+
+            VStack(spacing: 12) {
+                topBar
+                Spacer()
+                if let message = model.feedbackMessage, !model.passCompleted {
+                    Text(message)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .transition(.opacity)
+                }
+                bottomPanel
+            }
+            .padding()
+            .animation(.easeInOut(duration: 0.2), value: model.feedbackMessage)
+        }
+        .sheet(isPresented: $model.showTips) {
+            TipsView { model.showTips = false }
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            Spacer()
+            HStack(spacing: 10) {
+                Label("Pass \(model.passNumber)", systemImage: "arrow.triangle.2.circlepath")
+                Divider().frame(height: 14)
+                Label("\(model.shots)", systemImage: "camera.fill")
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            Spacer()
+            Button { model.showTips = true } label: {
+                Image(systemName: "questionmark")
+                    .font(.headline)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private var bottomPanel: some View {
+        VStack(spacing: 14) {
+            if model.passCompleted {
+                passCompletePanel
+            } else {
+                switch model.state {
+                case .initializing:
+                    ProgressView("Starting camera…")
+                case .ready:
+                    hint("Point at your object so the dot sits on it.")
+                    PrimaryButton(title: "Continue", systemImage: "viewfinder") {
+                        model.continueToDetection()
+                    }
+                case .detecting:
+                    hint("Drag the box edges until it hugs the object.")
+                    HStack {
+                        SecondaryButton(title: "Reset", systemImage: "arrow.counterclockwise") { model.resetBox() }
+                        PrimaryButton(title: "Start capture", systemImage: "record.circle") { model.startCapturing() }
+                    }
+                case .capturing:
+                    hint("Walk slowly all the way round. Keep the object in frame.")
+                    HStack(alignment: .center) {
+                        SecondaryButton(title: "Finish", systemImage: "checkmark") { model.finish() }
+                            .disabled(model.shots < 10)
+                        Spacer()
+                        Button { model.manualShot() } label: {
+                            ZStack {
+                                Circle().stroke(.white, lineWidth: 4).frame(width: 68, height: 68)
+                                Circle().fill(.white).frame(width: 54, height: 54)
+                            }
+                        }
+                        .disabled(!model.canManualShot)
+                        .opacity(model.canManualShot ? 1 : 0.4)
+                        .accessibilityLabel("Take a photo")
+                        Spacer()
+                        Color.clear.frame(width: 100, height: 1)
+                    }
+                case .finishing:
+                    ProgressView("Saving photos…")
+                default:
+                    EmptyView()
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var passCompletePanel: some View {
+        VStack(spacing: 12) {
+            Text("Pass \(model.passNumber) done · \(model.shots) photos")
+                .font(.headline)
+            Text("Pros do 3 passes: one low, one high, and one with the object flipped to catch the underside.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack {
+                SecondaryButton(title: "New height", systemImage: "arrow.up.and.down") { model.nextPass(flip: false) }
+                SecondaryButton(title: "Flip object", systemImage: "arrow.uturn.down") { model.nextPass(flip: true) }
+                    .opacity(model.flipLooksRisky ? 0.5 : 1)
+            }
+            PrimaryButton(title: "Finish & save", systemImage: "checkmark.circle.fill") { model.finish() }
+        }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.white.opacity(0.9))
+    }
+}
+
+// MARK: - Supporting screens
+
+struct CaptureCompleteView: View {
+    let shots: Int
+    var buildNow: () -> Void
+    var later: () -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 64))
+                .foregroundStyle(.cyan)
+            Text("Capture saved").font(.title2.bold())
+            Text("\(shots) photos with LiDAR depth.\nBuilding the model takes a few minutes – keep the app open.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Spacer()
+            PrimaryButton(title: "Build 3D model now", systemImage: "cube.fill", action: buildNow)
+            Button("Do it later", action: later)
+                .padding(.bottom)
+        }
+        .padding(24)
+    }
+}
+
+struct FailureView: View {
+    let message: String
+    var close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 48))
+                .foregroundStyle(.orange)
+            Text("Something went wrong").font(.title3.bold())
+            Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            PrimaryButton(title: "Close", systemImage: "xmark", action: close)
+        }
+        .padding(24)
+    }
+}
+
+struct TipsView: View {
+    var done: () -> Void
+
+    private let tips: [(String, String, String)] = [
+        ("lightbulb.max", "Soft, even light", "Bright room, no harsh shadows or direct sun."),
+        ("square.on.square.dashed", "Contrasting background", "Put the object on a plain surface with space to walk around it."),
+        ("hand.raised", "Don't move the object", "Move yourself, not the object – except when flipping between passes."),
+        ("figure.walk.circle", "Slow full circles", "Keep 30–60 cm away. Go round once low, once high."),
+        ("sparkles", "Avoid shiny & clear", "Glossy, mirrored or see-through surfaces scan badly. A light dusting of matte spray helps."),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List(tips, id: \.1) { tip in
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tip.1).font(.headline)
+                        Text(tip.2).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: tip.0).foregroundStyle(.cyan)
+                }
+                .padding(.vertical, 4)
+            }
+            .navigationTitle("Scan like a pro")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Got it", action: done) }
+            }
+        }
+    }
+}
+
+// MARK: - Buttons
+
+struct PrimaryButton: View {
+    let title: String
+    let systemImage: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+    }
+}
+
+struct SecondaryButton: View {
+    let title: String
+    let systemImage: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .frame(minWidth: 100)
+    }
+}

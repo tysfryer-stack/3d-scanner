@@ -1,0 +1,137 @@
+import RealityKit
+import SwiftUI
+
+/// Drives Apple's ObjectCaptureSession (guided, LiDAR-assisted capture).
+@MainActor
+@Observable
+final class CaptureModel {
+    enum Phase {
+        case capturing
+        case captureComplete
+        case reconstructing
+        case failed(String)
+    }
+
+    let scan: Scan
+    private(set) var session: ObjectCaptureSession?
+
+    var phase: Phase = .capturing
+    var state: ObjectCaptureSession.CaptureState = .initializing
+    var feedback: Set<ObjectCaptureSession.Feedback> = []
+    var shots = 0
+    var canManualShot = false
+    var passCompleted = false
+    var passNumber = 1
+    var showTips = true
+
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var userCancelled = false
+
+    init(scan: Scan) {
+        self.scan = scan
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        guard session == nil else { return }
+        let session = ObjectCaptureSession()
+        self.session = session
+
+        var config = ObjectCaptureSession.Configuration()
+        config.checkpointDirectory = scan.checkpointURL
+        session.start(imagesDirectory: scan.imagesURL, configuration: config)
+
+        tasks.append(Task { [weak self] in
+            for await newState in session.stateUpdates {
+                self?.handle(newState)
+            }
+        })
+        tasks.append(Task { [weak self] in
+            for await newFeedback in session.feedbackUpdates {
+                self?.feedback = newFeedback
+            }
+        })
+        // Shot count / pass status have no async stream, so poll them lightly.
+        tasks.append(Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let s = self.session else { return }
+                if self.shots != s.numberOfShotsTaken { self.shots = s.numberOfShotsTaken }
+                if self.canManualShot != s.canRequestImageCapture { self.canManualShot = s.canRequestImageCapture }
+                if self.passCompleted != s.userCompletedScanPass { self.passCompleted = s.userCompletedScanPass }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        })
+    }
+
+    private func handle(_ newState: ObjectCaptureSession.CaptureState) {
+        state = newState
+        switch newState {
+        case .completed:
+            teardown()
+            phase = .captureComplete
+        case .failed(let error):
+            teardown()
+            if !userCancelled {
+                phase = .failed(error.localizedDescription)
+            }
+        default:
+            break
+        }
+    }
+
+    /// Releases the capture session. Must happen before photogrammetry starts:
+    /// the two sessions can't run at the same time.
+    func teardown() {
+        tasks.forEach { $0.cancel() }
+        tasks.removeAll()
+        session = nil
+    }
+
+    // MARK: - User actions
+
+    func continueToDetection() { _ = session?.startDetecting() }
+    func resetBox() { session?.resetDetection() }
+    func startCapturing() { session?.startCapturing() }
+    func manualShot() { session?.requestImageCapture() }
+    func finish() { session?.finish() }
+
+    func nextPass(flip: Bool) {
+        if flip {
+            session?.beginNewScanPassAfterFlip()
+        } else {
+            session?.beginNewScanPass()
+        }
+        passNumber += 1
+        passCompleted = false
+    }
+
+    func cancel() {
+        userCancelled = true
+        session?.cancel()
+        teardown()
+    }
+
+    // MARK: - Guidance text
+
+    /// Feedback keys are matched by name so the app tolerates SDK additions.
+    var feedbackMessage: String? {
+        let keys = Set(feedback.map { String(describing: $0) })
+        let ordered: [(String, String)] = [
+            ("environmentTooDark", "Too dark – add light"),
+            ("environmentLowLight", "Low light – brighter is better"),
+            ("movingTooFast", "Slow down"),
+            ("objectTooClose", "Move back a little"),
+            ("objectTooFar", "Move closer"),
+            ("outOfFieldOfView", "Keep the object in view"),
+            ("objectNotDetected", "Object not detected"),
+            ("overCapturing", "Plenty of photos – you can finish"),
+            ("objectNotFlippable", "This object may not be flippable"),
+        ]
+        return ordered.first { keys.contains($0.0) }?.1
+    }
+
+    var flipLooksRisky: Bool {
+        feedback.contains { String(describing: $0) == "objectNotFlippable" }
+    }
+}
