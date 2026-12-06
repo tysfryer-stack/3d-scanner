@@ -20,6 +20,8 @@ struct CaptureFlowView: View {
             switch model.phase {
             case .capturing:
                 CaptureView(model: model, onCancel: cancel)
+            case .needsCameraAccess:
+                CameraAccessView(onClose: cancel)
             case .captureComplete:
                 CaptureCompleteView(
                     shots: scan.imageURLs.count,
@@ -94,10 +96,15 @@ struct CaptureView: View {
             .padding()
             .animation(.easeInOut(duration: 0.2), value: model.feedbackMessage)
         }
-        .sheet(isPresented: $model.showTips) {
-            TipsView { model.dismissTips() }
-                .presentationDetents([.medium, .large])
+        .overlay(alignment: .top) {
+            if model.showTips {
+                TipsCard { model.dismissTips() }
+                    .padding(.top, 64)
+                    .padding(.horizontal)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: model.showTips)
     }
 
     private var topBar: some View {
@@ -118,7 +125,7 @@ struct CaptureView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
             Spacer()
-            Button { model.showTips = true } label: {
+            Button { model.showTips.toggle() } label: {
                 Image(systemName: "questionmark")
                     .font(.headline)
                     .frame(width: 40, height: 40)
@@ -136,13 +143,22 @@ struct CaptureView: View {
             } else {
                 switch model.state {
                 case .initializing:
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         ProgressView("Starting LiDAR camera…")
-                        if model.slowStart {
-                            Text("The first scan after installing loads Apple's scanning models, so it's slower. Later scans start faster.")
+                        if model.slowStart && !model.looksStuck {
+                            Text("Move the phone slowly and point it at the object – the LiDAR needs to see the scene to start.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                        }
+                        if model.looksStuck {
+                            Text("Camera hasn't started (status: \(model.stateName)). Close other camera apps and try again.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                            SecondaryButton(title: "Restart camera", systemImage: "arrow.clockwise") {
+                                model.restartCamera()
+                            }
                         }
                     }
                 case .ready:
@@ -284,6 +300,53 @@ struct TipsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Got it", action: done) }
             }
         }
+    }
+}
+
+struct TipsCard: View {
+    var done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Scan like a pro").font(.headline)
+            Group {
+                Label("Soft, even light – no harsh shadows", systemImage: "lightbulb.max")
+                Label("Plain surface, room to walk around", systemImage: "square.on.square.dashed")
+                Label("Move yourself, not the object", systemImage: "hand.raised")
+                Label("Slow circles, 30–60 cm away", systemImage: "figure.walk.circle")
+                Label("Shiny or clear things scan badly", systemImage: "sparkles")
+            }
+            .font(.footnote)
+            Button("Got it", action: done)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding()
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .foregroundStyle(.white)
+    }
+}
+
+struct CameraAccessView: View {
+    var onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 48))
+                .foregroundStyle(.orange)
+            Text("Camera access is off").font(.title3.bold())
+            Text("ProScan needs the camera to scan. Turn it on in Settings → ProScan → Camera.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            PrimaryButton(title: "Open Settings", systemImage: "gear") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("Close", action: onClose)
+        }
+        .padding(24)
     }
 }
 

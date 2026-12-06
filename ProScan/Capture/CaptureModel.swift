@@ -1,3 +1,4 @@
+import AVFoundation
 import RealityKit
 import SwiftUI
 
@@ -7,6 +8,7 @@ import SwiftUI
 final class CaptureModel: Identifiable {
     enum Phase {
         case capturing
+        case needsCameraAccess
         case captureComplete
         case reconstructing
         case failed(String)
@@ -27,6 +29,8 @@ final class CaptureModel: Identifiable {
     var showTips = !UserDefaults.standard.bool(forKey: "tipsSeen")
     /// True if the camera/LiDAR is still warming up after a few seconds.
     var slowStart = false
+    /// True if it has been stuck long enough to offer a restart.
+    var looksStuck = false
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var userCancelled = false
@@ -42,7 +46,34 @@ final class CaptureModel: Identifiable {
 
     // MARK: - Lifecycle
 
+    /// Checks camera permission first, then starts the LiDAR capture session.
     func start() {
+        guard session == nil else { return }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            beginSession()
+        case .notDetermined:
+            Task { [weak self] in
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                guard let self else { return }
+                if granted { self.beginSession() } else { self.phase = .needsCameraAccess }
+            }
+        default:
+            phase = .needsCameraAccess
+        }
+    }
+
+    /// Throws away a stuck session and starts a fresh one.
+    func restartCamera() {
+        teardown()
+        state = .initializing
+        feedback = []
+        slowStart = false
+        looksStuck = false
+        beginSession()
+    }
+
+    private func beginSession() {
         guard session == nil else { return }
         let session = ObjectCaptureSession()
         self.session = session
@@ -55,6 +86,9 @@ final class CaptureModel: Identifiable {
             try? await Task.sleep(for: .seconds(4))
             guard let self, case .initializing = self.state else { return }
             self.slowStart = true
+            try? await Task.sleep(for: .seconds(6))
+            guard case .initializing = self.state else { return }
+            self.looksStuck = true
         })
 
         tasks.append(Task { [weak self] in
@@ -67,19 +101,33 @@ final class CaptureModel: Identifiable {
                 self?.feedback = newFeedback
             }
         })
-        // Shot count / pass status have no async stream, so poll them lightly.
+        // Also read the session directly: a state change that happens before the
+        // stream is listened to would otherwise be missed, leaving the UI stuck
+        // on "Starting camera" even though the camera is ready.
         tasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, let s = self.session else { return }
+                let current = s.state
+                if String(describing: current) != String(describing: self.state) {
+                    self.handle(current)
+                    if self.session == nil { return }
+                }
                 if self.shots != s.numberOfShotsTaken { self.shots = s.numberOfShotsTaken }
                 if self.canManualShot != s.canRequestImageCapture { self.canManualShot = s.canRequestImageCapture }
                 if self.passCompleted != s.userCompletedScanPass { self.passCompleted = s.userCompletedScanPass }
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(200))
             }
         })
     }
 
+    /// Short name of the current state, shown while starting up to help diagnose.
+    var stateName: String {
+        let raw = String(describing: state)
+        return raw.split(separator: "(").first.map(String.init) ?? raw
+    }
+
     private func handle(_ newState: ObjectCaptureSession.CaptureState) {
+        if case .capturing = phase {} else { return }
         state = newState
         switch newState {
         case .completed:
