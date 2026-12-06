@@ -145,17 +145,20 @@ struct CaptureView: View {
                 case .initializing:
                     VStack(spacing: 10) {
                         ProgressView("Starting LiDAR camera…")
-                        if model.slowStart && !model.looksStuck {
-                            Text("Move the phone slowly and point it at the object – the LiDAR needs to see the scene to start.")
+                        if model.slowStart {
+                            // Safety net: the camera may already be ready even if the
+                            // state hasn't come through – let the user carry on.
+                            Text("Point at your object, then tap Continue.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
+                            PrimaryButton(title: "Continue", systemImage: "viewfinder") {
+                                model.continueToDetection()
+                            }
                         }
                         if model.looksStuck {
-                            Text("Camera hasn't started (status: \(model.stateName)). Close other camera apps and try again.")
+                            Text("Still starting (status: \(model.stateName)).")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
-                                .multilineTextAlignment(.center)
                             SecondaryButton(title: "Restart camera", systemImage: "arrow.clockwise") {
                                 model.restartCamera()
                             }

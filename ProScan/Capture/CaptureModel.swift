@@ -86,7 +86,7 @@ final class CaptureModel: Identifiable {
         DiagLog.add("Object Capture session started")
 
         tasks.append(Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(2.5))
             guard let self, case .initializing = self.state else { return }
             self.slowStart = true
             try? await Task.sleep(for: .seconds(6))
@@ -164,9 +164,17 @@ final class CaptureModel: Identifiable {
 
     // MARK: - User actions
 
-    func continueToDetection() { _ = session?.startDetecting() }
+    func continueToDetection() {
+        let ok = session?.startDetecting()
+        DiagLog.add("Continue tapped → startDetecting \(String(describing: ok)), state \(stateName), session state \(session.map { String(describing: $0.state) } ?? "none")")
+        if let s = session, String(describing: s.state) != String(describing: state) { handle(s.state) }
+    }
     func resetBox() { session?.resetDetection() }
-    func startCapturing() { session?.startCapturing() }
+    func startCapturing() {
+        DiagLog.add("Start capture tapped")
+        session?.startCapturing()
+        if let s = session, String(describing: s.state) != String(describing: state) { handle(s.state) }
+    }
     func manualShot() {
         DiagLog.add("Manual shot requested (shots so far: \(shots))")
         session?.requestImageCapture()
