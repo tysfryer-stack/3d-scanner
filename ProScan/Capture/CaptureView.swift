@@ -176,10 +176,12 @@ struct CaptureView: View {
                         PrimaryButton(title: "Start capture", systemImage: "record.circle") { model.startCapturing() }
                     }
                 case .capturing:
-                    hint("Walk slowly all the way round. Keep the object in frame.")
+                    hint(model.shots < 20
+                         ? "Walk slowly all the way round. \(20 - model.shots) more photos before you can finish."
+                         : "Walk slowly all the way round. Aim for 60–120 photos.")
                     HStack(alignment: .center) {
                         SecondaryButton(title: "Finish", systemImage: "checkmark") { model.finish() }
-                            .disabled(model.shots < 10)
+                            .disabled(model.shots < 20)
                         Spacer()
                         Button { model.manualShot() } label: {
                             ZStack {
