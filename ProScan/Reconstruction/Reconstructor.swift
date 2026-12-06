@@ -41,8 +41,9 @@ final class Reconstructor {
             status = .failed("This device can't build 3D models. Send the photos to a Mac instead.")
             return
         }
-        // Give the capture session a moment to fully release the camera/GPU.
-        try? await Task.sleep(for: .seconds(1))
+        // The capture session is already released; a short beat lets the GPU settle.
+        try? await Task.sleep(for: .milliseconds(300))
+        MeshExporter.clearCache(scan)
 
         do {
             try? FileManager.default.createDirectory(at: scan.checkpointURL, withIntermediateDirectories: true)
@@ -70,7 +71,13 @@ final class Reconstructor {
                     status = .cancelled
                 case .processingComplete:
                     if isRunning {
-                        status = scan.hasModel ? .done : .failed("No model was produced. Try more photos with better light.")
+                        if scan.hasModel {
+                            status = .done
+                            // Pre-build the print STL now so the scan opens and exports instantly.
+                            Task.detached(priority: .utility) { _ = try? MeshExporter.prepare(scan) }
+                        } else {
+                            status = .failed("No model was produced. Try more photos with better light.")
+                        }
                     }
                     // Checkpoints are only needed mid-build; free the space.
                     try? FileManager.default.removeItem(at: scan.checkpointURL)

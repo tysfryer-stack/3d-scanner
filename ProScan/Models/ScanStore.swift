@@ -21,6 +21,10 @@ struct Scan: Identifiable, Hashable, Codable {
     var checkpointURL: URL { folder.appendingPathComponent("Checkpoint", isDirectory: true) }
     var modelURL: URL { folder.appendingPathComponent("model.usdz") }
     var metaURL: URL { folder.appendingPathComponent("scan.json") }
+    /// Cached print-ready mesh (mm, Z-up, on the bed) so exports are instant.
+    var printSTLURL: URL { folder.appendingPathComponent("print.stl") }
+    var meshInfoURL: URL { folder.appendingPathComponent("mesh.json") }
+    var thumbURL: URL { folder.appendingPathComponent("thumb.jpg") }
 
     var hasModel: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
 

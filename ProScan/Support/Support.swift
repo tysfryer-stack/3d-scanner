@@ -18,12 +18,13 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 enum Thumbnail {
-    /// Downsampled preview of a scan's middle photo (HEIC), loaded off the main thread.
-    static func load(for scan: Scan, maxPixel: Int = 300) async -> UIImage? {
-        let images = scan.imageURLs
-        guard !images.isEmpty else { return nil }
-        let url = images[images.count / 2]
-        return await Task.detached(priority: .utility) { () -> UIImage? in
+    /// Preview of a scan's middle photo. Decoded from HEIC once, then cached as a small JPEG.
+    static func load(for scan: Scan, maxPixel: Int = 900) async -> UIImage? {
+        await Task.detached(priority: .utility) { () -> UIImage? in
+            if let cached = UIImage(contentsOfFile: scan.thumbURL.path) { return cached }
+            let images = scan.imageURLs
+            guard !images.isEmpty else { return nil }
+            let url = images[images.count / 2]
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -31,7 +32,9 @@ enum Thumbnail {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixel,
             ]
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            return UIImage(cgImage: cg)
+            let image = UIImage(cgImage: cg)
+            try? image.jpegData(compressionQuality: 0.8)?.write(to: scan.thumbURL, options: .atomic)
+            return image
         }.value
     }
 }

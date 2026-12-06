@@ -16,7 +16,7 @@ struct ScanDetailView: View {
     enum Format { case stl, obj }
 
     @State private var preview: URL?
-    @State private var printMesh: MeshExporter.Triangles?
+    @State private var info: MeshExporter.MeshInfo?
     @State private var loadError: String?
     @State private var sizeMode: SizeMode = .real
     @State private var targetHeight: Double = 100
@@ -152,12 +152,12 @@ struct ScanDetailView: View {
     @ViewBuilder
     private var sizeSection: some View {
         Section("Size") {
-            if let mesh = printMesh {
-                let real = MeshExporter.size(mesh)
+            if let info {
+                let real = info.size
                 let k: Float = (sizeMode == .fit && real.z > 0) ? Float(targetHeight) / real.z : 1
                 let s = real * k
                 LabeledContent("W × D × H", value: String(format: "%.1f × %.1f × %.1f mm", s.x, s.y, s.z))
-                LabeledContent("Triangles", value: (mesh.count / 3).formatted())
+                LabeledContent("Triangles", value: info.triangles.formatted())
 
                 Picker("Size", selection: $sizeMode) {
                     ForEach(SizeMode.allCases) { Text($0.rawValue).tag($0) }
@@ -191,14 +191,14 @@ struct ScanDetailView: View {
             } label: {
                 Label("STL – for 3D printing", systemImage: "printer.fill")
             }
-            .disabled(printMesh == nil)
+            .disabled(info == nil)
 
             Button {
                 export(.obj, scan: scan)
             } label: {
                 Label("OBJ – for CAD / Blender", systemImage: "square.stack.3d.up")
             }
-            .disabled(printMesh == nil)
+            .disabled(info == nil)
 
             ShareLink(item: scan.modelURL) {
                 Label("USDZ – full colour textured model", systemImage: "paintpalette.fill")
@@ -213,24 +213,32 @@ struct ScanDetailView: View {
     // MARK: Work
 
     private func load(_ scan: Scan) async {
-        thumb = await Thumbnail.load(for: scan, maxPixel: 900)
-        guard scan.hasModel else { printMesh = nil; return }
-        let url = scan.modelURL
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<MeshExporter.Triangles, Error> in
-            Result { try MeshExporter.loadPrintMesh(from: url) }
+        guard scan.hasModel else { info = nil; thumb = await Thumbnail.load(for: scan); return }
+        // Size info comes from the cache instantly after the first open.
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<MeshExporter.MeshInfo, Error> in
+            Result { try MeshExporter.prepare(scan) }
         }.value
         switch result {
-        case .success(let mesh): printMesh = mesh
+        case .success(let value): info = value
         case .failure(let error): loadError = error.localizedDescription
         }
+        thumb = await Thumbnail.load(for: scan)
     }
 
     private func export(_ format: Format, scan: Scan) {
-        guard let mesh = printMesh else { return }
+        guard info != nil else { return }
         let height: Float? = sizeMode == .fit ? Float(targetHeight) : nil
         let name = scan.name
         run("Exporting…") {
-            var t = mesh
+            let cached = scan.printSTLURL
+            // Real-size STL is already built: just hand over a named copy.
+            if format == .stl && height == nil {
+                let url = MeshExporter.exportURL(name: name, ext: "stl")
+                try? FileManager.default.removeItem(at: url)
+                try FileManager.default.copyItem(at: cached, to: url)
+                return url
+            }
+            var t = try MeshExporter.readSTL(cached)
             if let height { t = MeshExporter.scaled(t, toHeight: height) }
             switch format {
             case .stl:

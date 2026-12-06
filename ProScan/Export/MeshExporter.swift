@@ -93,30 +93,86 @@ enum MeshExporter {
         return FileManager.default.temporaryDirectory.appendingPathComponent(file)
     }
 
-    /// Binary STL, little-endian, millimetres.
+    /// Binary STL, little-endian, millimetres. Writes straight into one buffer.
     static func writeSTL(_ t: Triangles, to url: URL, header: String = "ProScan 3D export (mm)") throws {
         let count = t.count / 3
-        var bytes = [UInt8]()
-        bytes.reserveCapacity(84 + count * 50)
-
-        var head = Array(header.utf8.prefix(80))
-        head += Array(repeating: 0, count: 80 - head.count)
-        bytes += head
-        append(UInt32(count), to: &bytes)
-
-        for i in 0..<count {
-            let a = t[i * 3], b = t[i * 3 + 1], c = t[i * 3 + 2]
-            var n = simd_cross(b - a, c - a)
-            let len = simd_length(n)
-            n = len > 0 ? n / len : .zero
-            for v in [n, a, b, c] {
-                append(v.x.bitPattern, to: &bytes)
-                append(v.y.bitPattern, to: &bytes)
-                append(v.z.bitPattern, to: &bytes)
+        var data = Data(count: 84 + count * 50)
+        data.withUnsafeMutableBytes { raw in
+            for (i, byte) in header.utf8.prefix(80).enumerated() { raw[i] = byte }
+            raw.storeBytes(of: UInt32(count).littleEndian, toByteOffset: 80, as: UInt32.self)
+            var o = 84
+            func put(_ v: SIMD3<Float>) {
+                raw.storeBytes(of: v.x.bitPattern.littleEndian, toByteOffset: o, as: UInt32.self)
+                raw.storeBytes(of: v.y.bitPattern.littleEndian, toByteOffset: o + 4, as: UInt32.self)
+                raw.storeBytes(of: v.z.bitPattern.littleEndian, toByteOffset: o + 8, as: UInt32.self)
+                o += 12
             }
-            append(UInt16(0), to: &bytes)
+            for i in 0..<count {
+                let a = t[i * 3], b = t[i * 3 + 1], c = t[i * 3 + 2]
+                let n = simd_cross(b - a, c - a)
+                let len = simd_length(n)
+                put(len > 0 ? n / len : .zero)
+                put(a); put(b); put(c)
+                o += 2 // attribute bytes, already zero
+            }
         }
-        try Data(bytes).write(to: url, options: .atomic)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Reads a binary STL back into a triangle list (much faster than reloading the USDZ).
+    static func readSTL(_ url: URL) throws -> Triangles {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        guard data.count >= 84 else { throw ExportError.noGeometry }
+        let tris: Triangles = data.withUnsafeBytes { raw in
+            func float(_ o: Int) -> Float {
+                Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: o, as: UInt32.self)))
+            }
+            let count = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 80, as: UInt32.self)))
+            guard raw.count >= 84 + count * 50 else { return [] }
+            var t = Triangles()
+            t.reserveCapacity(count * 3)
+            for i in 0..<count {
+                var o = 84 + i * 50 + 12 // skip the normal
+                for _ in 0..<3 {
+                    t.append(SIMD3<Float>(float(o), float(o + 4), float(o + 8)))
+                    o += 12
+                }
+            }
+            return t
+        }
+        guard tris.count >= 3 else { throw ExportError.noGeometry }
+        return tris
+    }
+
+    // MARK: Cache
+
+    struct MeshInfo: Codable {
+        var width: Float
+        var depth: Float
+        var height: Float
+        var triangles: Int
+        var size: SIMD3<Float> { SIMD3(width, depth, height) }
+    }
+
+    /// Builds the print-ready STL + size info once per model, then reuses it.
+    @discardableResult
+    static func prepare(_ scan: Scan) throws -> MeshInfo {
+        if FileManager.default.fileExists(atPath: scan.printSTLURL.path),
+           let data = try? Data(contentsOf: scan.meshInfoURL),
+           let info = try? JSONDecoder().decode(MeshInfo.self, from: data) {
+            return info
+        }
+        let tris = try loadPrintMesh(from: scan.modelURL)
+        try writeSTL(tris, to: scan.printSTLURL, header: "ProScan: \(scan.name) (mm)")
+        let s = size(tris)
+        let info = MeshInfo(width: s.x, depth: s.y, height: s.z, triangles: tris.count / 3)
+        try JSONEncoder().encode(info).write(to: scan.meshInfoURL, options: .atomic)
+        return info
+    }
+
+    static func clearCache(_ scan: Scan) {
+        try? FileManager.default.removeItem(at: scan.printSTLURL)
+        try? FileManager.default.removeItem(at: scan.meshInfoURL)
     }
 
     /// Geometry-only OBJ with shared vertices, millimetres, Z-up.
