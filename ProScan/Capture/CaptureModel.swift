@@ -49,6 +49,8 @@ final class CaptureModel: Identifiable {
     /// Checks camera permission first, then starts the LiDAR capture session.
     func start() {
         guard session == nil else { return }
+        DiagLog.add("New scan · \(DiagLog.deviceModel) · iOS \(UIDevice.current.systemVersion)")
+        DiagLog.add("Camera permission: \(AVCaptureDevice.authorizationStatus(for: .video).rawValue) (3 = allowed)")
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             beginSession()
@@ -81,6 +83,7 @@ final class CaptureModel: Identifiable {
         var config = ObjectCaptureSession.Configuration()
         config.checkpointDirectory = scan.checkpointURL
         session.start(imagesDirectory: scan.imagesURL, configuration: config)
+        DiagLog.add("Object Capture session started")
 
         tasks.append(Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
@@ -112,7 +115,10 @@ final class CaptureModel: Identifiable {
                     self.handle(current)
                     if self.session == nil { return }
                 }
-                if self.shots != s.numberOfShotsTaken { self.shots = s.numberOfShotsTaken }
+                if self.shots != s.numberOfShotsTaken {
+                    if self.shots == 0 { DiagLog.add("First photo captured") }
+                    self.shots = s.numberOfShotsTaken
+                }
                 if self.canManualShot != s.canRequestImageCapture { self.canManualShot = s.canRequestImageCapture }
                 if self.passCompleted != s.userCompletedScanPass { self.passCompleted = s.userCompletedScanPass }
                 try? await Task.sleep(for: .milliseconds(200))
@@ -129,6 +135,7 @@ final class CaptureModel: Identifiable {
     private func handle(_ newState: ObjectCaptureSession.CaptureState) {
         if case .capturing = phase {} else { return }
         state = newState
+        DiagLog.add("State → \(String(describing: newState))")
         switch newState {
         case .completed:
             teardown()
@@ -136,7 +143,11 @@ final class CaptureModel: Identifiable {
         case .failed(let error):
             teardown()
             if !userCancelled {
-                phase = .failed(error.localizedDescription)
+                let detail = String(describing: error)
+                let tip = detail.contains("sensorFailed")
+                    ? "\n\nThe camera sensor failed to start. This is a known Apple bug with Object Capture on some newer iPhones (e.g. iPhone 17 Pro on iOS 26). Check for an iOS update."
+                    : ""
+                phase = .failed("\(error.localizedDescription)\n(\(detail))\(tip)")
             }
         default:
             break
@@ -156,7 +167,10 @@ final class CaptureModel: Identifiable {
     func continueToDetection() { _ = session?.startDetecting() }
     func resetBox() { session?.resetDetection() }
     func startCapturing() { session?.startCapturing() }
-    func manualShot() { session?.requestImageCapture() }
+    func manualShot() {
+        DiagLog.add("Manual shot requested (shots so far: \(shots))")
+        session?.requestImageCapture()
+    }
     func finish() { session?.finish() }
 
     func nextPass(flip: Bool) {

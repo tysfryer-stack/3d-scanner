@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var path: [UUID] = []
     @State private var capture: CaptureModel?
     @State private var alertText: String?
+    @State private var showDiagnostics = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,6 +40,13 @@ struct LibraryView: View {
                     .padding(.bottom, 8)
             }
             .refreshable { store.reload() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showDiagnostics = true } label: { Image(systemName: "stethoscope") }
+                        .accessibilityLabel("Diagnostics")
+                }
+            }
+            .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
         }
         .fullScreenCover(item: $capture) { model in
             CaptureFlowView(model: model) { finished in
