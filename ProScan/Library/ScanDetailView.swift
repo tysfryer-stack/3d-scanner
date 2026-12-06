@@ -27,6 +27,7 @@ struct ScanDetailView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var refresh = UUID()
+    @State private var showPrintGuide = false
     @State private var thumb: UIImage?
 
     var body: some View {
@@ -60,6 +61,22 @@ struct ScanDetailView: View {
                         preview = scan.modelURL
                     } label: {
                         Label("View in 3D & AR", systemImage: "arkit")
+                    }
+                    Button {
+                        if UserDefaults.standard.bool(forKey: "printGuideSeen") {
+                            sendToPrinter(scan)
+                        } else {
+                            showPrintGuide = true
+                        }
+                    } label: {
+                        Label("Send to Bambu printer", systemImage: "printer.fill")
+                            .font(.headline)
+                    }
+                    .disabled(info == nil)
+                    if let warning = bedWarning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
                     }
                 } else if photoCount > 0 {
                     Button {
@@ -115,6 +132,18 @@ struct ScanDetailView: View {
             }
         }
         .quickLookPreview($preview)
+        .sheet(isPresented: $showPrintGuide) {
+            PrintGuideView {
+                UserDefaults.standard.set(true, forKey: "printGuideSeen")
+                showPrintGuide = false
+                // Let the guide close before the share sheet opens.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    sendToPrinter(scan)
+                }
+            }
+            .presentationDetents([.large])
+        }
         .sheet(item: $share) { item in
             ShareSheet(items: [item.url]).ignoresSafeArea()
         }
@@ -225,6 +254,29 @@ struct ScanDetailView: View {
         thumb = await Thumbnail.load(for: scan)
     }
 
+    /// Bambu build plates: X1/P1/A1 are 256 mm, A1 mini 180 mm.
+    private var bedWarning: String? {
+        guard let info else { return nil }
+        let k: Float = (sizeMode == .fit && info.size.z > 0) ? Float(targetHeight) / info.size.z : 1
+        let biggest = max(info.size.x, info.size.y, info.size.z) * k
+        if biggest > 256 {
+            return String(format: "%.0f mm – too big for a Bambu plate (256 mm). Use Fit height below.", biggest)
+        }
+        if biggest > 180 {
+            return String(format: "%.0f mm – fits X1/P1/A1, too big for an A1 mini (180 mm).", biggest)
+        }
+        if biggest < 5 {
+            return "Under 5 mm – very small. Use Fit height to scale it up."
+        }
+        return nil
+    }
+
+    /// Print-ready STL (current size setting) handed to the share sheet,
+    /// ready to send to the computer running Bambu Studio.
+    private func sendToPrinter(_ scan: Scan) {
+        export(.stl, scan: scan)
+    }
+
     private func export(_ format: Format, scan: Scan) {
         guard info != nil else { return }
         let height: Float? = sizeMode == .fit ? Float(targetHeight) : nil
@@ -262,6 +314,53 @@ struct ScanDetailView: View {
             switch result {
             case .success(let url): share = ShareItem(url: url)
             case .failure(let error): loadError = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - Printing guide
+
+struct PrintGuideView: View {
+    var onContinue: () -> Void
+
+    private let steps: [(String, String, String)] = [
+        ("square.and.arrow.up", "Send the file to your computer",
+         "Next, the share sheet opens. Pick OneDrive, Google Drive or Mail to yourself – anything you can open on the PC with Bambu Studio."),
+        ("desktopcomputer", "Open it in Bambu Studio",
+         "Drag the STL into Bambu Studio. It's already in millimetres, the right way up and sitting flat."),
+        ("slider.horizontal.3", "Pick filament, then Slice plate",
+         "Choose your filament and plate. Add supports if the scan has overhangs."),
+        ("printer.fill", "Print",
+         "Press Print – it goes to your printer over Wi-Fi. Watch it in Bambu Handy."),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .top, spacing: 14) {
+                            Text("\(index + 1)")
+                                .font(.headline)
+                                .frame(width: 28, height: 28)
+                                .background(.cyan.opacity(0.25), in: Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label(step.1, systemImage: step.0).font(.headline)
+                                Text(step.2).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } footer: {
+                    Text("Why not straight to the printer? Bambu printers only print files sliced in Bambu Studio, and Bambu Studio only runs on a computer. Bambu Handy can't open an STL yet.")
+                }
+            }
+            .navigationTitle("Printing on a Bambu")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                PrimaryButton(title: "Got it – send the STL", systemImage: "printer.fill", action: onContinue)
+                    .padding()
             }
         }
     }

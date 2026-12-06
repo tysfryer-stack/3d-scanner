@@ -47,6 +47,12 @@ Avoid shiny, mirrored or see-through surfaces. A light coat of matte scanning sp
 
 Scans are kept in **Files → On My iPhone → ProScan → Scans**.
 
+## Printing on a Bambu Lab printer
+
+Open a scan and tap **Send to Bambu printer**. ProScan exports a print-ready STL at the size you picked and opens the share sheet. Send it to your PC (OneDrive, Google Drive or Mail), drag it into **Bambu Studio**, then tap **Slice plate** and **Print**. ProScan also warns you if the model won't fit a Bambu plate (256 mm, or 180 mm on the A1 mini).
+
+Bambu printers only print files that have been sliced in Bambu Studio on a computer. Bambu Handy can't open an STL, so a phone can't send a scan straight to the printer.
+
 ## Pro mode: full detail on a Mac
 
 The phone builds at "reduced" detail. For finer geometry, tap **Send photos to Mac**, AirDrop the zip, unzip it, then run:
