@@ -7,51 +7,47 @@ struct CaptureFlowView: View {
     @Environment(ScanStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    let scan: Scan
+    /// Created and started by the caller the moment "New Scan" is tapped,
+    /// so the camera warms up while this screen is appearing.
+    let model: CaptureModel
     var onFinished: (Scan) -> Void
 
-    @State private var model: CaptureModel?
+    private var scan: Scan { model.scan }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let model {
-                switch model.phase {
-                case .capturing:
-                    CaptureView(model: model, onCancel: cancel)
-                case .captureComplete:
-                    CaptureCompleteView(
-                        shots: model.scan.imageURLs.count,
-                        buildNow: { model.phase = .reconstructing },
-                        later: { close(showing: true) }
-                    )
-                case .reconstructing:
-                    ReconstructionView(
-                        scan: model.scan,
-                        onDone: { close(showing: true) },
-                        onClose: { close(showing: true) }
-                    )
-                case .failed(let message):
-                    FailureView(message: message) { close(showing: !model.scan.imageURLs.isEmpty) }
-                }
+            switch model.phase {
+            case .capturing:
+                CaptureView(model: model, onCancel: cancel)
+            case .captureComplete:
+                CaptureCompleteView(
+                    shots: scan.imageURLs.count,
+                    buildNow: { model.phase = .reconstructing },
+                    later: { close(showing: true) }
+                )
+            case .reconstructing:
+                ReconstructionView(
+                    scan: scan,
+                    onDone: { close(showing: true) },
+                    onClose: { close(showing: true) }
+                )
+            case .failed(let message):
+                FailureView(message: message) { close(showing: !scan.imageURLs.isEmpty) }
             }
         }
         .onAppear {
-            if model == nil {
-                let m = CaptureModel(scan: scan)
-                model = m
-                m.start()
-            }
+            model.start()   // no-op if already started
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear {
-            model?.teardown()
+            model.teardown()
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
     private func cancel() {
-        model?.cancel()
+        model.cancel()
         store.delete(scan)
         dismiss()
     }
@@ -99,7 +95,7 @@ struct CaptureView: View {
             .animation(.easeInOut(duration: 0.2), value: model.feedbackMessage)
         }
         .sheet(isPresented: $model.showTips) {
-            TipsView { model.showTips = false }
+            TipsView { model.dismissTips() }
                 .presentationDetents([.medium, .large])
         }
     }
@@ -140,7 +136,15 @@ struct CaptureView: View {
             } else {
                 switch model.state {
                 case .initializing:
-                    ProgressView("Starting camera…")
+                    VStack(spacing: 8) {
+                        ProgressView("Starting LiDAR camera…")
+                        if model.slowStart {
+                            Text("The first scan after installing loads Apple's scanning models, so it's slower. Later scans start faster.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                 case .ready:
                     hint("Point at your object so the dot sits on it.")
                     PrimaryButton(title: "Continue", systemImage: "viewfinder") {

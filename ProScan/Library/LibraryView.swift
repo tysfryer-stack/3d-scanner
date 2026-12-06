@@ -5,7 +5,7 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(ScanStore.self) private var store
     @State private var path: [UUID] = []
-    @State private var capturing: Scan?
+    @State private var capture: CaptureModel?
     @State private var alertText: String?
 
     var body: some View {
@@ -40,8 +40,8 @@ struct LibraryView: View {
             }
             .refreshable { store.reload() }
         }
-        .fullScreenCover(item: $capturing) { scan in
-            CaptureFlowView(scan: scan) { finished in
+        .fullScreenCover(item: $capture) { model in
+            CaptureFlowView(model: model) { finished in
                 path = [finished.id]
             }
             .environment(store)
@@ -62,7 +62,11 @@ struct LibraryView: View {
             return
         }
         do {
-            capturing = try store.create()
+            let model = CaptureModel(scan: try store.create())
+            model.start()   // warm up the camera + LiDAR right away
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { capture = model }
         } catch {
             alertText = error.localizedDescription
         }

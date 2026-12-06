@@ -4,7 +4,7 @@ import SwiftUI
 /// Drives Apple's ObjectCaptureSession (guided, LiDAR-assisted capture).
 @MainActor
 @Observable
-final class CaptureModel {
+final class CaptureModel: Identifiable {
     enum Phase {
         case capturing
         case captureComplete
@@ -13,6 +13,7 @@ final class CaptureModel {
     }
 
     let scan: Scan
+    nonisolated var id: UUID { scan.id }
     private(set) var session: ObjectCaptureSession?
 
     var phase: Phase = .capturing
@@ -22,13 +23,21 @@ final class CaptureModel {
     var canManualShot = false
     var passCompleted = false
     var passNumber = 1
-    var showTips = true
+    /// Tips pop up automatically only on the very first scan; "?" brings them back.
+    var showTips = !UserDefaults.standard.bool(forKey: "tipsSeen")
+    /// True if the camera/LiDAR is still warming up after a few seconds.
+    var slowStart = false
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var userCancelled = false
 
     init(scan: Scan) {
         self.scan = scan
+    }
+
+    func dismissTips() {
+        showTips = false
+        UserDefaults.standard.set(true, forKey: "tipsSeen")
     }
 
     // MARK: - Lifecycle
@@ -41,6 +50,12 @@ final class CaptureModel {
         var config = ObjectCaptureSession.Configuration()
         config.checkpointDirectory = scan.checkpointURL
         session.start(imagesDirectory: scan.imagesURL, configuration: config)
+
+        tasks.append(Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, case .initializing = self.state else { return }
+            self.slowStart = true
+        })
 
         tasks.append(Task { [weak self] in
             for await newState in session.stateUpdates {
