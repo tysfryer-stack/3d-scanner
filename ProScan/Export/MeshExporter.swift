@@ -173,6 +173,7 @@ enum MeshExporter {
     static func clearCache(_ scan: Scan) {
         try? FileManager.default.removeItem(at: scan.printSTLURL)
         try? FileManager.default.removeItem(at: scan.meshInfoURL)
+        try? FileManager.default.removeItem(at: scan.folder.appendingPathComponent("print-original.stl"))
     }
 
     /// Geometry-only OBJ with shared vertices, millimetres, Z-up.

@@ -29,6 +29,7 @@ struct ScanDetailView: View {
     @State private var refresh = UUID()
     @State private var showPrintGuide = false
     @State private var thumb: UIImage?
+    @State private var showCleanup = false
 
     var body: some View {
         if let scan = store.scan(id: scanID) {
@@ -62,6 +63,12 @@ struct ScanDetailView: View {
                     } label: {
                         Label("View in 3D & AR", systemImage: "arkit")
                     }
+                    Button {
+                        showCleanup = true
+                    } label: {
+                        Label("Remove background", systemImage: "scissors")
+                    }
+                    .disabled(info == nil)
                     Button {
                         if UserDefaults.standard.bool(forKey: "printGuideSeen") {
                             sendToPrinter(scan)
@@ -146,6 +153,9 @@ struct ScanDetailView: View {
         }
         .sheet(item: $share) { item in
             ShareSheet(items: [item.url]).ignoresSafeArea()
+        }
+        .sheet(isPresented: $showCleanup) {
+            CleanupView(scan: scan) { refresh = UUID() }
         }
         .fullScreenCover(isPresented: $showBuild) {
             ReconstructionView(

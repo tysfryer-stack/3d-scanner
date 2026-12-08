@@ -71,6 +71,7 @@ final class Reconstructor {
         DiagLog.add("Capture data: \(hasCaptureData ? "yes (\(captureItems) item(s))" : "none – full alignment only")")
 
         var lastError: Error?
+        var winningMasking = true
         var tried = 0
         for attempt in attempts {
             guard isRunning else { break }
@@ -98,7 +99,7 @@ final class Reconstructor {
             config.featureSensitivity = attempt.sensitivity
 
             lastError = await runOnce(scan: scan, config: config)
-            if lastError == nil { break }
+            if lastError == nil { winningMasking = attempt.masking; break }
             DiagLog.add("Build attempt \(attempt.name) failed: \(String(describing: lastError!))")
         }
 
@@ -107,7 +108,13 @@ final class Reconstructor {
                 status = .done
                 DiagLog.add("Model built")
                 // Pre-build the print STL now so the scan opens and exports instantly.
-                Task.detached(priority: .utility) { _ = try? MeshExporter.prepare(scan) }
+                // Built without background masking? Then the table came along too –
+                // cut it off automatically (the user can fine-tune in Remove background).
+                let removeBackground = !winningMasking
+                Task.detached(priority: .utility) {
+                    _ = try? MeshExporter.prepare(scan)
+                    if removeBackground { _ = try? MeshCleaner.autoClean(scan) }
+                }
             } else {
                 status = .failed(Self.explain(lastError, photos: photos))
             }
