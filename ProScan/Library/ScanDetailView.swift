@@ -99,12 +99,12 @@ struct ScanDetailView: View {
                             try MeshExporter.zipFolder(scan.imagesURL, name: scan.name + " photos")
                         }
                     } label: {
-                        Label("Send photos to Mac", systemImage: "desktopcomputer")
+                        Label("Send photos to PC or Mac", systemImage: "desktopcomputer")
                     }
                 } header: {
                     Text("Pro: full-detail build")
                 } footer: {
-                    Text("AirDrop the \(photoCount) photos (with LiDAR depth) to your Mac and run mac/reconstruct.swift for full or raw detail – far finer than the phone can build.")
+                    Text("If the phone can't build a scan, send the \(photoCount) photos to a computer. Windows: open them in RealityScan (free, by Epic). Mac: run mac/reconstruct.swift for full detail.")
                 }
             }
 

@@ -48,32 +48,47 @@ final class Reconstructor {
         let photos = scan.imageURLs.count
         DiagLog.add("Build started with \(photos) photos")
 
-        // Attempt 1: Apple's recommended settings for Object Capture photos.
-        // Attempt 2 (if the photos won't line up): no background masking,
-        // high feature sensitivity, any photo order – rescues many scans.
-        let attempts: [(name: String, masking: Bool, sensitivity: PhotogrammetrySession.Configuration.FeatureSensitivity, ordering: PhotogrammetrySession.Configuration.SampleOrdering)] = [
-            ("standard", true, .normal, .sequential),
-            ("rescue", false, .high, .unordered),
+        // Each attempt either reuses the scan's own capture data (camera poses +
+        // LiDAR points that Object Capture saved) or starts from scratch.
+        //  1. capture data, background masking on   – Apple's default
+        //  2. capture data, masking off              – masking often removes the
+        //     background detail needed to place the cameras
+        //  3. from scratch, masking off, high sensitivity, any order – last resort
+        let attempts: [(name: String, useCapture: Bool, masking: Bool, sensitivity: PhotogrammetrySession.Configuration.FeatureSensitivity, ordering: PhotogrammetrySession.Configuration.SampleOrdering)] = [
+            ("standard", true, true, .normal, .sequential),
+            ("no-mask", true, false, .normal, .sequential),
+            ("rescue", false, false, .high, .unordered),
         ]
 
+        // Keep a pristine copy of the capture data: a failed attempt may change it.
+        let fm = FileManager.default
+        let original = scan.folder.appendingPathComponent("CheckpointOriginal", isDirectory: true)
+        let captureItems = (try? fm.contentsOfDirectory(atPath: scan.checkpointURL.path))?.count ?? 0
+        if captureItems > 0 && !fm.fileExists(atPath: original.path) {
+            try? fm.copyItem(at: scan.checkpointURL, to: original)
+        }
+        let hasCaptureData = fm.fileExists(atPath: original.path)
+        DiagLog.add("Capture data: \(hasCaptureData ? "yes (\(captureItems) item(s))" : "none – full alignment only")")
+
         var lastError: Error?
-        for (index, attempt) in attempts.enumerated() {
+        var tried = 0
+        for attempt in attempts {
             guard isRunning else { break }
-            if index > 0 {
-                stage = "Retrying with extra detail"
+            if attempt.useCapture && !hasCaptureData { continue }
+            if tried > 0 {
+                stage = "Retrying (\(tried + 1) of 3)"
                 progress = 0
                 eta = nil
                 DiagLog.add("Retrying build (\(attempt.name) settings)")
             }
-            // Attempt 1 reuses the checkpoint Object Capture wrote during the scan
-            // (camera poses + LiDAR point cloud) – that skips most of the slow
-            // photo-alignment work. The rescue attempt starts clean in its own folder.
-            let checkpoint = index == 0 ? scan.checkpointURL : rescueCheckpoint(scan)
-            if index > 0 { try? FileManager.default.removeItem(at: checkpoint) }
-            try? FileManager.default.createDirectory(at: checkpoint, withIntermediateDirectories: true)
-            if index == 0 {
-                let items = (try? FileManager.default.contentsOfDirectory(atPath: checkpoint.path))?.count ?? 0
-                DiagLog.add("Capture checkpoint: \(items) item(s) \(items > 0 ? "– fast path" : "– none, full alignment")")
+            tried += 1
+
+            let checkpoint = attempt.useCapture ? scan.checkpointURL : rescueCheckpoint(scan)
+            try? fm.removeItem(at: checkpoint)
+            if attempt.useCapture {
+                try? fm.copyItem(at: original, to: checkpoint)
+            } else {
+                try? fm.createDirectory(at: checkpoint, withIntermediateDirectories: true)
             }
 
             var config = PhotogrammetrySession.Configuration()
@@ -99,7 +114,10 @@ final class Reconstructor {
         }
         // Keep the capture checkpoint after a failure so a retry stays fast;
         // free the space once the model exists.
-        if scan.hasModel { try? FileManager.default.removeItem(at: scan.checkpointURL) }
+        if scan.hasModel {
+            try? FileManager.default.removeItem(at: scan.checkpointURL)
+            try? FileManager.default.removeItem(at: scan.folder.appendingPathComponent("CheckpointOriginal", isDirectory: true))
+        }
         try? FileManager.default.removeItem(at: rescueCheckpoint(scan))
         session = nil
     }
@@ -149,6 +167,14 @@ final class Reconstructor {
                         await self?.update(eta: info.estimatedRemainingTime, stage: stage)
                     case .requestError(_, let error):
                         failure = error
+                    case .invalidSample(let id, let reason):
+                        DiagLog.add("Photo \(id) rejected: \(reason)")
+                    case .skippedSample(let id):
+                        DiagLog.add("Photo \(id) skipped")
+                    case .stitchingIncomplete:
+                        DiagLog.add("Warning: not all photos could be joined together")
+                    case .automaticDownsampling:
+                        DiagLog.add("Warning: photos downsampled to fit memory")
                     case .requestComplete:
                         // Only one request (the model), so this means we're done.
                         DiagLog.add("Model file written")
