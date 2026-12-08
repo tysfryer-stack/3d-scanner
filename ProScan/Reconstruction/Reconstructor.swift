@@ -95,35 +95,70 @@ final class Reconstructor {
 
     /// Runs one reconstruction pass. Returns nil on success.
     private func runOnce(scan: Scan, config: PhotogrammetrySession.Configuration) async -> Error? {
+        let input = scan.imagesURL
+        let output = scan.modelURL
+
+        // Creating the session reads and checks every photo – heavy work that
+        // froze the screen when it ran on the main thread. Do it in the background.
+        let session: PhotogrammetrySession
         do {
-            let session = try PhotogrammetrySession(input: scan.imagesURL, configuration: config)
-            self.session = session
-            try session.process(requests: [.modelFile(url: scan.modelURL)])
-            var failure: Error?
-            for try await output in session.outputs {
-                switch output {
-                case .requestProgress(_, let fraction):
-                    progress = fraction
-                case .requestProgressInfo(_, let info):
-                    eta = info.estimatedRemainingTime
-                    let rawStage: Any? = info.processingStage
-                    if let rawStage { stage = Self.describe(rawStage) }
-                case .requestError(_, let error):
-                    failure = error
-                case .processingCancelled:
-                    status = .cancelled
-                default:
-                    break
-                }
-            }
-            self.session = nil
-            if failure == nil && !scan.hasModel { failure = CocoaError(.fileNoSuchFile) }
-            return failure
+            session = try await Task.detached(priority: .userInitiated) { () throws -> PhotogrammetrySession in
+                let s = try PhotogrammetrySession(input: input, configuration: config)
+                try s.process(requests: [.modelFile(url: output)])
+                return s
+            }.value
         } catch {
-            self.session = nil
             return error
         }
+        self.session = session
+        DiagLog.add("Photogrammetry running")
+
+        // Read Apple's progress stream in the background too; only UI updates hop to main.
+        let failure: Error? = await Task.detached(priority: .userInitiated) { [weak self] () -> Error? in
+            var failure: Error?
+            var lastStage = ""
+            do {
+                for try await event in session.outputs {
+                    switch event {
+                    case .requestProgress(_, let fraction):
+                        await self?.update(progress: fraction)
+                    case .requestProgressInfo(_, let info):
+                        let rawStage: Any? = info.processingStage
+                        let stage = rawStage.map { Reconstructor.describe($0) }
+                        if let stage, stage != lastStage {
+                            lastStage = stage
+                            DiagLog.add("Stage: \(stage)")
+                        }
+                        await self?.update(eta: info.estimatedRemainingTime, stage: stage)
+                    case .requestError(_, let error):
+                        failure = error
+                    case .processingCancelled:
+                        await self?.markCancelled()
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                failure = error
+            }
+            return failure
+        }.value
+
+        self.session = nil
+        if failure == nil && !scan.hasModel { return CocoaError(.fileNoSuchFile) }
+        return failure
     }
+
+    private func update(progress fraction: Double) {
+        if fraction > progress || fraction == 0 { progress = fraction }
+    }
+
+    private func update(eta: TimeInterval?, stage: String?) {
+        self.eta = eta
+        if let stage { self.stage = stage }
+    }
+
+    private func markCancelled() { status = .cancelled }
 
     /// Turns Apple's numbered errors into something a person can act on.
     private static func explain(_ error: Error?, photos: Int) -> String {
@@ -143,7 +178,7 @@ final class Reconstructor {
     }
 
     /// "imageAlignment" → "Image alignment"
-    private static func describe(_ value: Any) -> String {
+    nonisolated static func describe(_ value: Any) -> String {
         var raw = String(describing: value)
         if raw.hasPrefix("Optional(") { raw = String(raw.dropFirst(9).dropLast()) }
         var out = ""

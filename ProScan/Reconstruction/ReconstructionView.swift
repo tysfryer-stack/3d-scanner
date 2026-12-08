@@ -7,6 +7,7 @@ struct ReconstructionView: View {
     var onClose: () -> Void
 
     @State private var recon: Reconstructor?
+    @State private var started = Date()
 
     var body: some View {
         VStack(spacing: 24) {
@@ -51,7 +52,16 @@ struct ReconstructionView: View {
             }
             .frame(width: 220, height: 220)
             Text("Building your 3D model").font(.title3.bold())
-            Text(etaText(r.eta) + "Keep ProScan open and the screen on.")
+            TimelineView(.periodic(from: started, by: 1)) { context in
+                let secs = Int(context.date.timeIntervalSince(started))
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Working · \(secs / 60):\(String(format: "%02d", secs % 60)) elapsed")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(etaText(r.eta) + "The ring can sit at 0% for a few minutes while photos are lined up – that's normal. Keep ProScan open and the screen on.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
