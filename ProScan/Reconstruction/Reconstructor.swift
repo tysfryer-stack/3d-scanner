@@ -65,11 +65,19 @@ final class Reconstructor {
                 eta = nil
                 DiagLog.add("Retrying build (\(attempt.name) settings)")
             }
-            try? FileManager.default.removeItem(at: scan.checkpointURL)
-            try? FileManager.default.createDirectory(at: scan.checkpointURL, withIntermediateDirectories: true)
+            // Attempt 1 reuses the checkpoint Object Capture wrote during the scan
+            // (camera poses + LiDAR point cloud) – that skips most of the slow
+            // photo-alignment work. The rescue attempt starts clean in its own folder.
+            let checkpoint = index == 0 ? scan.checkpointURL : rescueCheckpoint(scan)
+            if index > 0 { try? FileManager.default.removeItem(at: checkpoint) }
+            try? FileManager.default.createDirectory(at: checkpoint, withIntermediateDirectories: true)
+            if index == 0 {
+                let items = (try? FileManager.default.contentsOfDirectory(atPath: checkpoint.path))?.count ?? 0
+                DiagLog.add("Capture checkpoint: \(items) item(s) \(items > 0 ? "– fast path" : "– none, full alignment")")
+            }
 
             var config = PhotogrammetrySession.Configuration()
-            config.checkpointDirectory = scan.checkpointURL
+            config.checkpointDirectory = checkpoint
             config.isObjectMaskingEnabled = attempt.masking
             config.sampleOrdering = attempt.ordering
             config.featureSensitivity = attempt.sensitivity
@@ -89,8 +97,15 @@ final class Reconstructor {
                 status = .failed(Self.explain(lastError, photos: photos))
             }
         }
-        try? FileManager.default.removeItem(at: scan.checkpointURL)
+        // Keep the capture checkpoint after a failure so a retry stays fast;
+        // free the space once the model exists.
+        if scan.hasModel { try? FileManager.default.removeItem(at: scan.checkpointURL) }
+        try? FileManager.default.removeItem(at: rescueCheckpoint(scan))
         session = nil
+    }
+
+    private func rescueCheckpoint(_ scan: Scan) -> URL {
+        scan.folder.appendingPathComponent("CheckpointRescue", isDirectory: true)
     }
 
     /// Runs one reconstruction pass. Returns nil on success.

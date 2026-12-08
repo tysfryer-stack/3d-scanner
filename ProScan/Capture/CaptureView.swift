@@ -178,7 +178,9 @@ struct CaptureView: View {
                 case .capturing:
                     hint(model.shots < 20
                          ? "Walk slowly all the way round. \(20 - model.shots) more photos before you can finish."
-                         : "Walk slowly all the way round. Aim for 60–120 photos.")
+                         : model.shots >= 100
+                           ? "Plenty of photos – tap Finish. More photos only make the build slower."
+                           : "Walk slowly all the way round. 60–100 photos is plenty.")
                     HStack(alignment: .center) {
                         SecondaryButton(title: "Finish", systemImage: "checkmark") { model.finish() }
                             .disabled(model.shots < 20)
