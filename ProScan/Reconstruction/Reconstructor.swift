@@ -133,7 +133,9 @@ final class Reconstructor {
             var failure: Error?
             var lastStage = ""
             do {
-                for try await event in session.outputs {
+                // Apple's output stream doesn't necessarily end after the work is done,
+                // so stop listening as soon as processing completes or is cancelled.
+                listening: for try await event in session.outputs {
                     switch event {
                     case .requestProgress(_, let fraction):
                         await self?.update(progress: fraction)
@@ -147,8 +149,16 @@ final class Reconstructor {
                         await self?.update(eta: info.estimatedRemainingTime, stage: stage)
                     case .requestError(_, let error):
                         failure = error
+                    case .requestComplete:
+                        // Only one request (the model), so this means we're done.
+                        DiagLog.add("Model file written")
+                        break listening
+                    case .processingComplete:
+                        DiagLog.add("Processing complete")
+                        break listening
                     case .processingCancelled:
                         await self?.markCancelled()
+                        break listening
                     default:
                         break
                     }
