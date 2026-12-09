@@ -86,4 +86,56 @@ final class ScanStore {
         try? FileManager.default.removeItem(at: scan.folder)
         reload()
     }
+
+    // MARK: Storage
+
+    /// Apple's photo scanner refuses to start with less than this free.
+    static let photoScanBytesNeeded: Int64 = 4_000_000_000
+
+    static func freeSpace() -> Int64 {
+        let values = try? ScanPaths.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
+
+    static func size(of url: URL) -> Int64 {
+        guard let walker = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walker {
+            let v = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey])
+            if v?.isRegularFile == true { total += Int64(v?.totalFileAllocatedSize ?? 0) }
+        }
+        return total
+    }
+
+    /// Folders that can go without losing any finished model: photos and
+    /// tracking data of scans whose model is built, and scans with nothing in them.
+    private func reclaimable() -> [URL] {
+        var urls: [URL] = []
+        for scan in scans {
+            if scan.hasModel {
+                urls += [scan.imagesURL, scan.checkpointURL,
+                         scan.folder.appendingPathComponent("CheckpointOriginal", isDirectory: true),
+                         scan.folder.appendingPathComponent("CheckpointRescue", isDirectory: true)]
+            } else if scan.imageURLs.isEmpty {
+                urls.append(scan.folder)
+            }
+        }
+        return urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func reclaimableBytes() -> Int64 {
+        reclaimable().reduce(0) { $0 + Self.size(of: $1) }
+    }
+
+    /// Deletes photos/tracking data of finished scans and empty scans. Models are kept.
+    @discardableResult
+    func freeUpSpace() -> Int64 {
+        let urls = reclaimable()
+        let bytes = urls.reduce(0) { $0 + Self.size(of: $1) }
+        urls.forEach { try? FileManager.default.removeItem(at: $0) }
+        DiagLog.add("Freed \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+        reload()
+        return bytes
+    }
 }

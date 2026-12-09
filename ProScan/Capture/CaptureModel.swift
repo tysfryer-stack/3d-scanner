@@ -144,6 +144,10 @@ final class CaptureModel: Identifiable {
             teardown()
             if !userCancelled {
                 let detail = String(describing: error)
+                if detail.contains("insufficientStorage") {
+                    phase = .failed("Not enough free storage. A detailed photo scan needs 4 GB free on your iPhone.\n\nOn the scan list, start a new detailed scan to free up space from old scan photos, or use Walk-around scan, which needs almost no space.")
+                    return
+                }
                 let tip = detail.contains("sensorFailed")
                     ? "\n\nThe camera sensor failed to start. This is a known Apple bug with Object Capture on some newer iPhones (e.g. iPhone 17 Pro on iOS 26). Check for an iOS update."
                     : ""

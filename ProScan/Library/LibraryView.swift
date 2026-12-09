@@ -8,6 +8,7 @@ struct LibraryView: View {
     @State private var capture: CaptureModel?
     @State private var walkaround: WalkaroundModel?
     @State private var alertText: String?
+    @State private var storagePrompt: (free: Int64, reclaimable: Int64)?
     @State private var showDiagnostics = false
 
     var body: some View {
@@ -69,6 +70,25 @@ struct LibraryView: View {
             }
             .environment(store)
         }
+        .confirmationDialog(storageTitle, isPresented: Binding(
+            get: { storagePrompt != nil },
+            set: { if !$0 { storagePrompt = nil } }
+        ), titleVisibility: .visible) {
+            if let prompt = storagePrompt, prompt.reclaimable > 0 {
+                Button("Free up \(ByteCountFormatter.string(fromByteCount: prompt.reclaimable, countStyle: .file)) (old scan photos)") {
+                    store.freeUpSpace()
+                    if ScanStore.freeSpace() >= ScanStore.photoScanBytesNeeded {
+                        newScan()
+                    } else {
+                        alertText = "Still not enough room. A detailed photo scan needs 4 GB free – delete some photos, videos or apps in iPhone Settings → General → iPhone Storage, or use Walk-around scan."
+                    }
+                }
+            }
+            Button("Use Walk-around scan instead") { newWalkaround() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("A detailed photo scan needs 4 GB of free storage. Freeing space only deletes the photos of scans that already have a model – your models stay. Walk-around scans need almost no space.")
+        }
         .alert("Can't scan", isPresented: Binding(
             get: { alertText != nil },
             set: { if !$0 { alertText = nil } }
@@ -77,6 +97,11 @@ struct LibraryView: View {
         } message: {
             Text(alertText ?? "")
         }
+    }
+
+    private var storageTitle: String {
+        guard let prompt = storagePrompt else { return "Not enough storage" }
+        return "Only \(ByteCountFormatter.string(fromByteCount: prompt.free, countStyle: .file)) free"
     }
 
     private func newWalkaround() {
@@ -95,6 +120,11 @@ struct LibraryView: View {
     }
 
     private func newScan() {
+        let free = ScanStore.freeSpace()
+        if free > 0 && free < ScanStore.photoScanBytesNeeded {
+            storagePrompt = (free, store.reclaimableBytes())
+            return
+        }
         guard ObjectCaptureSession.isSupported else {
             alertText = "Object Capture needs an iPhone or iPad with LiDAR (Pro models) running iOS 17 or later."
             return

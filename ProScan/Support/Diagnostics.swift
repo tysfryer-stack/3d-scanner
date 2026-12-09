@@ -50,6 +50,8 @@ struct DiagnosticsView: View {
             ("Object Capture supported", ObjectCaptureSession.isSupported ? "Yes" : "No"),
             ("On-device model building", PhotogrammetrySession.isSupported ? "Yes" : "No"),
             ("Camera permission", auth),
+            ("Free storage", ByteCountFormatter.string(fromByteCount: ScanStore.freeSpace(), countStyle: .file)),
+            ("ProScan scans use", ByteCountFormatter.string(fromByteCount: ScanStore.size(of: ScanPaths.root), countStyle: .file)),
             ("App version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"),
         ]
     }
