@@ -30,6 +30,7 @@ struct ScanDetailView: View {
     @State private var showPrintGuide = false
     @State private var thumb: UIImage?
     @State private var showCleanup = false
+    @State private var showViewer = false
 
     var body: some View {
         if let scan = store.scan(id: scanID) {
@@ -58,10 +59,18 @@ struct ScanDetailView: View {
                 .listRowInsets(EdgeInsets())
 
                 if hasModel {
-                    Button {
-                        preview = scan.modelURL
-                    } label: {
-                        Label("View in 3D & AR", systemImage: "arkit")
+                    if scan.hasTexturedModel {
+                        Button {
+                            preview = scan.modelURL
+                        } label: {
+                            Label("View in 3D & AR", systemImage: "arkit")
+                        }
+                    } else {
+                        Button {
+                            showViewer = true
+                        } label: {
+                            Label("View in 3D", systemImage: "cube.transparent")
+                        }
                     }
                     Button {
                         showCleanup = true
@@ -154,6 +163,9 @@ struct ScanDetailView: View {
         .sheet(item: $share) { item in
             ShareSheet(items: [item.url]).ignoresSafeArea()
         }
+        .fullScreenCover(isPresented: $showViewer) {
+            MeshViewerView(scan: scan)
+        }
         .sheet(isPresented: $showCleanup) {
             CleanupView(scan: scan) { refresh = UUID() }
         }
@@ -239,8 +251,10 @@ struct ScanDetailView: View {
             }
             .disabled(info == nil)
 
-            ShareLink(item: scan.modelURL) {
-                Label("USDZ – full colour textured model", systemImage: "paintpalette.fill")
+            if scan.hasTexturedModel {
+                ShareLink(item: scan.modelURL) {
+                    Label("USDZ – full colour textured model", systemImage: "paintpalette.fill")
+                }
             }
         } header: {
             Text("Export")

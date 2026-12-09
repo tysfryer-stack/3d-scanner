@@ -26,7 +26,10 @@ struct Scan: Identifiable, Hashable, Codable {
     var meshInfoURL: URL { folder.appendingPathComponent("mesh.json") }
     var thumbURL: URL { folder.appendingPathComponent("thumb.jpg") }
 
-    var hasModel: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
+    /// A printable model exists: a photo-built USDZ, or a walk-around LiDAR mesh.
+    var hasModel: Bool { hasTexturedModel || FileManager.default.fileExists(atPath: printSTLURL.path) }
+    /// The full-colour USDZ from a detailed photo scan.
+    var hasTexturedModel: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
 
     var imageURLs: [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(

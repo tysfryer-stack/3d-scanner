@@ -104,7 +104,7 @@ final class Reconstructor {
         }
 
         if isRunning {
-            if scan.hasModel {
+            if scan.hasTexturedModel {
                 status = .done
                 DiagLog.add("Model built")
                 // Pre-build the print STL now so the scan opens and exports instantly.
@@ -121,7 +121,7 @@ final class Reconstructor {
         }
         // Keep the capture checkpoint after a failure so a retry stays fast;
         // free the space once the model exists.
-        if scan.hasModel {
+        if scan.hasTexturedModel {
             try? FileManager.default.removeItem(at: scan.checkpointURL)
             try? FileManager.default.removeItem(at: scan.folder.appendingPathComponent("CheckpointOriginal", isDirectory: true))
         }
@@ -203,7 +203,7 @@ final class Reconstructor {
         }.value
 
         self.session = nil
-        if failure == nil && !scan.hasModel { return CocoaError(.fileNoSuchFile) }
+        if failure == nil && !scan.hasTexturedModel { return CocoaError(.fileNoSuchFile) }
         return failure
     }
 

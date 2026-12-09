@@ -6,6 +6,7 @@ struct LibraryView: View {
     @Environment(ScanStore.self) private var store
     @State private var path: [UUID] = []
     @State private var capture: CaptureModel?
+    @State private var walkaround: WalkaroundModel?
     @State private var alertText: String?
     @State private var showDiagnostics = false
 
@@ -16,7 +17,7 @@ struct LibraryView: View {
                     ContentUnavailableView {
                         Label("No scans yet", systemImage: "cube.transparent")
                     } description: {
-                        Text("Tap New Scan and walk around any object. ProScan uses your iPhone's LiDAR to build a true-to-size 3D model you can print.")
+                        Text("Tap Walk-around scan and walk round any object – the 3D model builds live as you go. Use Detailed photo scan for small objects that need fine detail.")
                     }
                 } else {
                     List {
@@ -35,9 +36,17 @@ struct LibraryView: View {
                 ScanDetailView(scanID: id)
             }
             .safeAreaInset(edge: .bottom) {
-                PrimaryButton(title: "New Scan", systemImage: "viewfinder") { newScan() }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 8)
+                VStack(spacing: 8) {
+                    PrimaryButton(title: "Walk-around scan", systemImage: "figure.walk.motion") { newWalkaround() }
+                    Button {
+                        newScan()
+                    } label: {
+                        Label("Detailed photo scan", systemImage: "camera.aperture")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
             }
             .refreshable { store.reload() }
             .toolbar {
@@ -47,6 +56,12 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        }
+        .fullScreenCover(item: $walkaround) { model in
+            WalkaroundFlowView(model: model) { finished in
+                path = [finished.id]
+            }
+            .environment(store)
         }
         .fullScreenCover(item: $capture) { model in
             CaptureFlowView(model: model) { finished in
@@ -61,6 +76,21 @@ struct LibraryView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(alertText ?? "")
+        }
+    }
+
+    private func newWalkaround() {
+        guard WalkaroundModel.isSupported else {
+            alertText = "Walk-around scanning needs an iPhone or iPad with LiDAR (Pro models)."
+            return
+        }
+        do {
+            let model = WalkaroundModel(scan: try store.create())
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { walkaround = model }
+        } catch {
+            alertText = error.localizedDescription
         }
     }
 
@@ -103,7 +133,7 @@ struct ScanRow: View {
                 Text(scan.created, format: .dateTime.day().month().hour().minute())
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Label(scan.hasModel ? "3D model ready" : "Photos only",
+                Label(scan.hasModel ? (scan.hasTexturedModel ? "Full-colour model" : "LiDAR model") : "Photos only",
                       systemImage: scan.hasModel ? "cube.fill" : "photo.stack")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(scan.hasModel ? .cyan : .orange)
