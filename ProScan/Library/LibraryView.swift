@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var path: [UUID] = []
     @State private var capture: CaptureModel?
     @State private var walkaround: WalkaroundModel?
+    @State private var turntable: TurntableModel?
     @State private var alertText: String?
     @State private var storagePrompt: (free: Int64, reclaimable: Int64)?
     @State private var showDiagnostics = false
@@ -18,7 +19,7 @@ struct LibraryView: View {
                     ContentUnavailableView {
                         Label("No scans yet", systemImage: "cube.transparent")
                     } description: {
-                        Text("Tap Walk-around scan and walk round any object – the 3D model builds live as you go. Use Detailed photo scan for small objects that need fine detail.")
+                        Text("Tap Walk-around scan and walk round any object – the 3D model builds live as you go. Small object? Put it on a turntable and use Turntable. Detailed photo gives the finest detail.")
                     }
                 } else {
                     List {
@@ -39,11 +40,9 @@ struct LibraryView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     PrimaryButton(title: "Walk-around scan", systemImage: "figure.walk.motion") { newWalkaround() }
-                    Button {
-                        newScan()
-                    } label: {
-                        Label("Detailed photo scan", systemImage: "camera.aperture")
-                            .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 10) {
+                        SecondaryButton(title: "Turntable", systemImage: "rotate.3d") { newTurntable() }
+                        SecondaryButton(title: "Detailed photo", systemImage: "camera.aperture") { newScan() }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -57,6 +56,12 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        }
+        .fullScreenCover(item: $turntable) { model in
+            TurntableFlowView(model: model) { finished in
+                path = [finished.id]
+            }
+            .environment(store)
         }
         .fullScreenCover(item: $walkaround) { model in
             WalkaroundFlowView(model: model) { finished in
@@ -102,6 +107,21 @@ struct LibraryView: View {
     private var storageTitle: String {
         guard let prompt = storagePrompt else { return "Not enough storage" }
         return "Only \(ByteCountFormatter.string(fromByteCount: prompt.free, countStyle: .file)) free"
+    }
+
+    private func newTurntable() {
+        guard TurntableModel.isSupported else {
+            alertText = "Turntable scanning needs an iPhone or iPad with LiDAR (Pro models)."
+            return
+        }
+        do {
+            let model = TurntableModel(scan: try store.create())
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { turntable = model }
+        } catch {
+            alertText = error.localizedDescription
+        }
     }
 
     private func newWalkaround() {
