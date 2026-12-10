@@ -24,6 +24,10 @@ final class CaptureModel: Identifiable {
     var shots = 0
     var canManualShot = false
     var passCompleted = false
+    /// Apple's capture ring has been filled at least once (full coverage of one orbit).
+    var anyPassCompleted = false
+    /// The object was flipped between passes (the background no longer matches).
+    var flipped = false
     var passNumber = 1
     /// Tips pop up automatically only on the very first scan; "?" brings them back.
     var showTips = !UserDefaults.standard.bool(forKey: "tipsSeen")
@@ -120,7 +124,13 @@ final class CaptureModel: Identifiable {
                     self.shots = s.numberOfShotsTaken
                 }
                 if self.canManualShot != s.canRequestImageCapture { self.canManualShot = s.canRequestImageCapture }
-                if self.passCompleted != s.userCompletedScanPass { self.passCompleted = s.userCompletedScanPass }
+                if self.passCompleted != s.userCompletedScanPass {
+                    self.passCompleted = s.userCompletedScanPass
+                    if self.passCompleted {
+                        self.anyPassCompleted = true
+                        DiagLog.add("Pass \(self.passNumber) ring complete at \(s.numberOfShotsTaken) photos")
+                    }
+                }
                 try? await Task.sleep(for: .milliseconds(200))
             }
         })
@@ -185,12 +195,19 @@ final class CaptureModel: Identifiable {
     }
     func finish() { session?.finish() }
 
+    /// Finishing before the ring is full is the main cause of failed builds.
+    var canFinish: Bool { anyPassCompleted || shots >= 80 }
+
     func nextPass(flip: Bool) {
         if flip {
+            flipped = true
+            // Tell the model builder: background-free settings only from now on.
+            FileManager.default.createFile(atPath: scan.folder.appendingPathComponent("flipped").path, contents: nil)
             session?.beginNewScanPassAfterFlip()
         } else {
             session?.beginNewScanPass()
         }
+        DiagLog.add(flip ? "New pass after flipping the object" : "New pass from a different height")
         passNumber += 1
         passCompleted = false
     }

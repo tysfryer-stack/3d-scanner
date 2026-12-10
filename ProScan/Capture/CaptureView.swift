@@ -176,14 +176,14 @@ struct CaptureView: View {
                         PrimaryButton(title: "Start capture", systemImage: "record.circle") { model.startCapturing() }
                     }
                 case .capturing:
-                    hint(model.shots < 40
-                         ? "Walk slowly all the way round. Walk around it – photos fire as you move. \(40 - model.shots) more to go."
-                         : model.shots >= 100
-                           ? "Plenty of photos – tap Finish. More photos only make the build slower."
-                           : "Walk slowly all the way round. 60–100 photos is plenty.")
+                    hint(model.canFinish
+                         ? (model.shots >= 100
+                            ? "Plenty of photos – tap Finish."
+                            : "Keep circling at this height until the ring fills, or tap Finish.")
+                         : "Walk slowly all the way round until the ring around the object is full. Photos fire as you move (\(model.shots) so far).")
                     HStack(alignment: .center) {
                         SecondaryButton(title: "Finish", systemImage: "checkmark") { model.finish() }
-                            .disabled(model.shots < 40)
+                            .disabled(!model.canFinish)
                         Spacer()
                         Button { model.manualShot() } label: {
                             ZStack {
@@ -213,16 +213,31 @@ struct CaptureView: View {
         VStack(spacing: 12) {
             Text("Pass \(model.passNumber) done · \(model.shots) photos")
                 .font(.headline)
-            Text("Pros do 3 passes: one low, one high, and one with the object flipped to catch the underside.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            HStack {
-                SecondaryButton(title: "New height", systemImage: "arrow.up.and.down") { model.nextPass(flip: false) }
-                SecondaryButton(title: "Flip object", systemImage: "arrow.uturn.down") { model.nextPass(flip: true) }
-                    .opacity(model.flipLooksRisky ? 0.5 : 1)
+            if model.passNumber == 1 {
+                Text("One more lap from higher up, looking down, makes the build far more likely to work.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                PrimaryButton(title: "Scan again from higher up", systemImage: "arrow.up.and.down") {
+                    model.nextPass(flip: false)
+                }
+                HStack {
+                    SecondaryButton(title: "Flip object", systemImage: "arrow.uturn.down") { model.nextPass(flip: true) }
+                        .opacity(model.flipLooksRisky ? 0.5 : 1)
+                    SecondaryButton(title: "Finish", systemImage: "checkmark") { model.finish() }
+                }
+            } else {
+                Text("Good coverage. Flip the object for a third pass to capture the underside, or finish now.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                PrimaryButton(title: "Finish & save", systemImage: "checkmark.circle.fill") { model.finish() }
+                HStack {
+                    SecondaryButton(title: "New height", systemImage: "arrow.up.and.down") { model.nextPass(flip: false) }
+                    SecondaryButton(title: "Flip object", systemImage: "arrow.uturn.down") { model.nextPass(flip: true) }
+                        .opacity(model.flipLooksRisky ? 0.5 : 1)
+                }
             }
-            PrimaryButton(title: "Finish & save", systemImage: "checkmark.circle.fill") { model.finish() }
         }
     }
 

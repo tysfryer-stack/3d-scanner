@@ -70,12 +70,18 @@ final class Reconstructor {
         let hasCaptureData = fm.fileExists(atPath: original.path)
         DiagLog.add("Capture data: \(hasCaptureData ? "yes (\(captureItems) item(s))" : "none – full alignment only")")
 
+        // After a flip the background no longer lines up between passes, so the
+        // no-mask settings would only confuse it: skip that attempt.
+        let flipped = fm.fileExists(atPath: scan.folder.appendingPathComponent("flipped").path)
+        if flipped { DiagLog.add("Object was flipped – keeping background masking on") }
+
         var lastError: Error?
         var winningMasking = true
         var tried = 0
         for attempt in attempts {
             guard isRunning else { break }
             if attempt.useCapture && !hasCaptureData { continue }
+            if flipped && attempt.name == "no-mask" { continue }
             if tried > 0 {
                 stage = "Retrying (\(tried + 1) of 3)"
                 progress = 0
@@ -94,12 +100,12 @@ final class Reconstructor {
 
             var config = PhotogrammetrySession.Configuration()
             config.checkpointDirectory = checkpoint
-            config.isObjectMaskingEnabled = attempt.masking
+            config.isObjectMaskingEnabled = attempt.masking || flipped
             config.sampleOrdering = attempt.ordering
             config.featureSensitivity = attempt.sensitivity
 
             lastError = await runOnce(scan: scan, config: config)
-            if lastError == nil { winningMasking = attempt.masking; break }
+            if lastError == nil { winningMasking = attempt.masking || flipped; break }
             DiagLog.add("Build attempt \(attempt.name) failed: \(String(describing: lastError!))")
         }
 
